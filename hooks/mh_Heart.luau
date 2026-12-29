@@ -400,7 +400,7 @@ function mh_Heart.register()
     end)
     local destroy = mh_Safe.try("dMeter2Draw_c::~dMeter2Draw_c", "before", function(ctx)
         if NativeFields.self(ctx) == hud.ptr then mh_Heart.shutdown() end
-    end)
+    end, "")
     local before = mh_Safe.try("dMeter2Draw_c::drawLife", "before", captureLife)
     local after = mh_Safe.try("dMeter2Draw_c::drawLife", "after", afterLife)
     local exec = mh_Safe.try("dMeter2Draw_c::exec", "after", updateOnExec)

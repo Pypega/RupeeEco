@@ -194,7 +194,7 @@ function Notice.register()
     end)
     local destroy = Safe.try("dMeter2Draw_c::~dMeter2Draw_c", "before", function(ctx)
         if NativeFields.self(ctx) == hud then hud = nil end
-    end)
+    end, "")
     local updateBefore = Safe.try("dMeterButton_c::updateText", "before", beforeUpdate)
     local updateAfter = Safe.try("dMeterButton_c::updateText", "after", afterUpdate)
     local destroyButton = Safe.try("dMeterButton_c::~dMeterButton_c", "before", function(ctx)
@@ -202,7 +202,7 @@ function Notice.register()
             restorePosition()
             button = nil
         end
-    end)
+    end, "")
     local replace = Safe.try("dMeter2Info_c::setFloatingMessage", "after", function(ctx)
         if not setting and ctx.ret == 1 then
             if current and (current.status == "loading" or current.status == "loaded") then

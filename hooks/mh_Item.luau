@@ -164,7 +164,6 @@ function mh_Item.register()
         "procBottleOpenInit"}) do
         mh_Safe.try("daAlink_c::" .. symbol, "after", afterSuccessfulUse("Bottle", true))
     end
-    mh_Safe.try("daAlink_c::procFishingCastInit", "after", afterSuccessfulUse("Fishing rod", false))
     mh_Safe.try("daAlink_c::procSpinnerReadyInit", "after", afterSuccessfulUse("Spinner", false))
     mh_Safe.try("daAlink_c::procCopyRodSwingInit", "after", afterSuccessfulUse("Dominion Rod", false))
     for _, symbol in ipairs({"procKandelaarPourInit", "procHorseKandelaarPourInit", "procCanoeKandelaarPourInit"}) do

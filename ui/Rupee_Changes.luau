@@ -1,5 +1,6 @@
 local Player = require("Courage.Player")
 local World = require("Courage.World")
+local GameEvents = require("Courage.GameEvents")
 local Save = require("state.ms_Save")
 local Logger = require("shared.Logger")
 local Safe = require("hooks.mh_Safe")
@@ -11,8 +12,10 @@ local WINDOW = 0.35
 local MAX_PENDING = 128
 local MAX_RETRIES = 2
 local LINGER = 1
+local CONTROL_GRACE = 1
 local queue = {}
 local active, saveKey, player, balance, clock, retry = nil, nil, nil, nil, 0, 0
+local resumeAt = 0
 local enabled = false
 local warnedCounter = false
 
@@ -24,7 +27,7 @@ end
 local function enqueue(amount, token)
     if amount == 0 then return end
     local last = queue[#queue]
-    if not token and not last and active and not active.token and
+    if not token and not last and active and not active.token and World.has_control() and
         ((active.amount > 0 and amount > 0) or (active.amount < 0 and amount < 0)) and
         Notice.update(active.amount + amount) then
         active.amount = active.amount + amount
@@ -131,6 +134,15 @@ function Changes.tick(delta, mayShow)
     clock = clock + delta
     retry = math.max(0, retry - delta)
     Changes.sample()
+    local control = World.has_control()
+    local event = GameEvents.running()
+    if not control or event then
+        resumeAt = clock + CONTROL_GRACE
+        if active and (Notice.status() == "loading" or Notice.status() == "loaded") then
+            Logger.debug("Rupee notice deferred while gameplay is unavailable")
+            Changes.deferActive()
+        end
+    end
     if active then
         local status = Notice.status()
         if status == "loaded" then
@@ -171,14 +183,13 @@ function Changes.tick(delta, mayShow)
         end
     end
     local nextEntry = queue[1]
-    local control = nextEntry and World.has_control()
     if nextEntry and not nextEntry.warned and clock - nextEntry.at >= 5 then
         nextEntry.warned = true
         Logger.log(string.format("Rupee notice delayed: amount=%s age=%.1f active=%s state=%s notifications=%s control=%s retry=%.1f",
             tostring(nextEntry.amount), clock - nextEntry.at, tostring(active and active.amount),
             tostring(Notice.status()), tostring(mayShow), tostring(control), retry))
     end
-    if not active and nextEntry and mayShow and control and retry == 0 and
+    if not active and nextEntry and mayShow and control and not event and clock >= resumeAt and retry == 0 and
         clock - nextEntry.at >= WINDOW then
         local started, reason = Notice.show(nextEntry.amount)
         if started then
@@ -205,7 +216,7 @@ function Changes.reset()
         if active.token then active.token.status = "failed" end
         Notice.cancel()
     end
-    queue, active, saveKey, player, balance, clock, retry = {}, nil, nil, nil, nil, 0, 0
+    queue, active, saveKey, player, balance, clock, retry, resumeAt = {}, nil, nil, nil, nil, 0, 0, 0
 end
 
 return Changes

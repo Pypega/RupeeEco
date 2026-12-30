@@ -6,20 +6,23 @@ local Logger = require("shared.Logger")
 local Safe = require("hooks.mh_Safe")
 
 local Notice = {}
-local MESSAGE_ID = 2047
+-- The HUD only reloads its text when the message id changes, so amounts alternate between two ids.
+local MESSAGE_IDS = {2047, 2045}
 local HOLD_FRAMES = 32767
 local FADE_FRAMES = 10
 local MIN_VISIBLE = 0.35
 local TEXT_SCALE = string.char(0x1a, 7, 0xff, 0, 1, 0, 70)
-local enabled, meterInfo, hud, button, current, overriding, moved, setting
+local enabled, meterInfo, hud, button, current, overriding, loadedId, moved, setting
 local testOffsetX, testOffsetY = 283, 8
 local SET = "dMeter2Info_c::setFloatingMessage"
+local SET_FLOW = "dMeter2Info_c::setFloatingFlow"
 local VISIBLE = "dMeter2Info_c::isFloatingMessageVisible"
 local RESET = "dMeter2Info_c::resetFloatingMessage"
 local POS_X, POS_Y = "CPaneMgr::getGlobalPosX", "CPaneMgr::getGlobalPosY"
 local ADD = "J2DPane::add"
 local BOUNDS = "J2DPane::getBounds"
-local warnedPosition = false
+local CROSS = "dMeter2_c::alphaAnimeButtonCross"
+local warnedPosition, fadingCross = false, false
 
 local function warnPosition(message)
     if not warnedPosition then
@@ -52,8 +55,8 @@ end
 
 local function clearOverride()
     if overriding then
-        J2D.set(MESSAGE_ID, "")
-        overriding = false
+        J2D.set(overriding, "")
+        overriding = nil
     end
 end
 
@@ -88,8 +91,21 @@ local function restorePosition()
     moved = nil
 end
 
+-- Game messages taking the slot are caught by hooks, so a live timer means it is still ours.
 local function ownsMessage()
-    return valid(meterInfo) and NativeFields.read(meterInfo, "dMeter2Info_c", "mFloatingMessageID") == MESSAGE_ID
+    local visible = call(VISIBLE, {"ptr"}, {meterInfo})
+    return visible ~= nil and visible ~= 0
+end
+
+local function nextId()
+    return loadedId == MESSAGE_IDS[1] and MESSAGE_IDS[2] or MESSAGE_IDS[1]
+end
+
+local function setMessage(id, frames)
+    setting = true
+    local result = call(SET, {"ptr", "u16", "i16", "u8"}, {meterInfo, id, frames, 0})
+    setting = false
+    return result == 1
 end
 
 local function ended()
@@ -110,8 +126,8 @@ local function beforeUpdate(ctx)
         ended()
         return
     end
-    J2D.set(MESSAGE_ID, current.text)
-    overriding = true
+    J2D.set(current.id, current.text)
+    overriding = current.id
 end
 
 local function center(manager)
@@ -130,13 +146,14 @@ local function center(manager)
 end
 
 local function afterUpdate(ctx)
+    local shown = overriding
     clearOverride()
+    if not shown then return end
+    loadedId = shown
     if not enabled or not current or
         (current.status ~= "loading" and current.status ~= "loaded") or
         not ownsMessage() or not valid(hud) then return end
     local object = NativeFields.self(ctx)
-    if NativeFields.read(object, "dMeterButton_c", "mMsgID") ~= MESSAGE_ID then return end
-    current.refreshPending = false
     local text = pointer(object, "dMeterButton_c", "mpTm_c")
     local shadow = pointer(object, "dMeterButton_c", "mpTm_c", 8)
     local pane = text and pointer(text, "CPaneMgrAlpha", "mPane")
@@ -169,7 +186,6 @@ end
 
 function Notice.register()
     for _, field in ipairs({
-        {"dMeter2Info_c", "mFloatingMessageID"}, {"dMeterButton_c", "mMsgID"},
         {"dMeterButton_c", "mpTm_c"}, {"dMeter2Draw_c", "mpRupeeParent"},
         {"CPaneMgrAlpha", "mPane"}, {"CPaneMgr", "mInitSize"}
     }) do
@@ -203,7 +219,7 @@ function Notice.register()
             button = nil
         end
     end, "")
-    local replace = Safe.try("dMeter2Info_c::setFloatingMessage", "after", function(ctx)
+    local function replaced(ctx)
         if not setting and ctx.ret == 1 then
             if current and (current.status == "loading" or current.status == "loaded") then
                 restorePosition()
@@ -211,8 +227,21 @@ function Notice.register()
                 Logger.log("Rupee notice was replaced by a game message")
             end
         end
-    end)
-    enabled = capture and updateHud and destroy and updateBefore and updateAfter and destroyButton and replace
+    end
+    local replace = Safe.try(SET, "after", replaced)
+    local replaceFlow = Safe.try(SET_FLOW, "after", replaced)
+    enabled = capture and updateHud and destroy and updateBefore and updateAfter and destroyButton and
+        replace and replaceFlow
+    -- The game hides the D-pad during any floating message; report none to it while ours is up.
+    if Safe.try(CROSS, "before", function()
+        fadingCross = current ~= nil and (current.status == "loading" or current.status == "loaded")
+    end) and Safe.try(CROSS, "after", function()
+        fadingCross = false
+    end) then
+        Safe.try(VISIBLE, "after", function(ctx)
+            if fadingCross then ctx.ret = 0 end
+        end)
+    end
     if not enabled then Logger.log("Rupee notice unavailable: required HUD hooks are missing") end
     return enabled
 end
@@ -237,22 +266,12 @@ local function show(amount, frames, test)
     local visible = call(VISIBLE, {"ptr"}, {meterInfo})
     if visible == nil then return false, "message visibility unavailable" end
     if visible ~= 0 then return false, "game floating message visible" end
-    local buttonId = valid(button) and NativeFields.read(button, "dMeterButton_c", "mMsgID")
-    if valid(button) and buttonId == nil then return false, "HUD message id unavailable" end
-    if buttonId == MESSAGE_ID then
-        local offset = NativeFields.offset("dMeterButton_c", "mMsgID")
-        local ok, err = pcall(Mixin.write, button, offset, "u16", 0xffff)
-        if not ok then
-            Logger.log("Rupee notice could not clear its stale HUD message: " .. tostring(err))
-            return false, "could not clear stale HUD message"
-        end
-    end
-    local result = call(SET, {"ptr", "u16", "i16", "u8"}, {meterInfo, MESSAGE_ID, frames, 0})
-    if result ~= 1 then
+    local id = nextId()
+    if not setMessage(id, frames) then
         Logger.log("Could not start rupee notice")
         return false, "native message start failed"
     end
-    current = {status = "loading", text = amountText(amount), elapsed = 0, test = test}
+    current = {status = "loading", id = id, text = amountText(amount), elapsed = 0, test = test}
     return true
 end
 
@@ -267,26 +286,9 @@ function Notice.update(amount)
         not ownsMessage() or GameEvents.running() then
         return false
     end
-    if current.status == "loaded" then
-        local offset = NativeFields.offset("dMeterButton_c", "mMsgID")
-        local id = valid(button) and NativeFields.read(button, "dMeterButton_c", "mMsgID")
-        if not offset or (id ~= MESSAGE_ID and not (current.refreshPending and id == 0xffff)) then
-            return false
-        end
-    end
-    setting = true
-    local result = call(SET, {"ptr", "u16", "i16", "u8"}, {meterInfo, MESSAGE_ID, HOLD_FRAMES, 0})
-    setting = false
-    if result ~= 1 then return false end
-    if current.status == "loaded" and not current.refreshPending then
-        local offset = NativeFields.offset("dMeterButton_c", "mMsgID")
-        local ok, err = pcall(Mixin.write, button, offset, "u16", 0xffff)
-        if not ok then
-            Logger.log("Rupee notice could not refresh its amount: " .. tostring(err))
-            return false
-        end
-        current.refreshPending = true
-    end
+    local id = nextId()
+    if not setMessage(id, HOLD_FRAMES) then return false end
+    current.id = id
     current.text = amountText(amount)
     current.elapsed = 0
     current.ending = false
@@ -300,10 +302,7 @@ function Notice.finish()
         return false
     end
     if current.ending then return true end
-    setting = true
-    local result = call(SET, {"ptr", "u16", "i16", "u8"}, {meterInfo, MESSAGE_ID, FADE_FRAMES, 0})
-    setting = false
-    if result ~= 1 then
+    if not setMessage(current.id, FADE_FRAMES) then
         if not current.finishWarning then
             current.finishWarning = true
             Logger.log("Rupee notice could not start its fade-out")

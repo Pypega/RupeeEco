@@ -21,7 +21,6 @@ local chestId
 local attempted = false
 local enabled = false
 local deleteSymbol
-local returnOffset
 local itemOffset
 local orderSymbol
 local waitSymbol = "daAlink_c::procWaitInit"
@@ -100,8 +99,7 @@ local function removeChest()
 end
 
 function mh_Chest.register()
-    local kind
-    returnOffset, kind = NativeFields.offset("daTbox_c", "field_0x718")
+    local returnOffset, kind = NativeFields.offset("daTbox_c", "field_0x718")
     local itemKind
     itemOffset, itemKind = NativeFields.offset("daTbox_c", "field_0x982")
     deleteSymbol = Native.resolveSig("fopAcM_delete", "ptr")
@@ -150,22 +148,26 @@ function mh_Chest.register()
             ctx.cancelled = true
         end
     end)
-    local itemHook = mh_Safe.try("daTbox_c::setGetDemoItem", "before", function(ctx)
+    -- The native rupee-return path closes the chest without granting the displayed item.
+    -- This virtual check feeds it; daTbox_c::setGetDemoItem is inlined and cannot be hooked.
+    local returnHook = mh_Safe.try("daAlink_c::checkTreasureRupeeReturn", "after", function(ctx)
+        if session and session.phase == "ordered" and not session.returned then
+            session.returned = true
+            ctx.ret = 1
+        end
+    end)
+    local openHook = mh_Safe.try("daTbox_c::OpenInit_com", "before", function(ctx)
         if not isOurChest(ctx) then
             return
         end
-        local actor = NativeFields.self(ctx)
-        -- The native rupee-return path closes the chest without granting the displayed item.
-        local ok, err = pcall(Mixin.write, actor, returnOffset, "u8", 1)
-        if not ok then
-            Logger.log("Could not make gambling chest reusable: " .. tostring(err))
+        if NativeFields.read(NativeFields.self(ctx), "daTbox_c", "field_0x718") ~= 1 then
+            ctx.cancelled = true
+            Logger.log("Blocked gambling chest opening because its return state was not set")
+            return
         end
         if session and session.phase == "ordered" then
             session.phase = "settling"
             local settled, result, failure = pcall(function()
-                if not ok or NativeFields.read(actor, "daTbox_c", "field_0x718") ~= 1 then
-                    return nil, "The chest could not open safely. No wager was charged."
-                end
                 if Save.activeKey() ~= session.saveKey then
                     return nil, "The active save changed. No wager was charged."
                 end
@@ -184,13 +186,7 @@ function mh_Chest.register()
             session.elapsed = 0
         end
     end)
-    local openHook = mh_Safe.try("daTbox_c::OpenInit_com", "before", function(ctx)
-        if isOurChest(ctx) and NativeFields.read(NativeFields.self(ctx), "daTbox_c", "field_0x718") ~= 1 then
-            ctx.cancelled = true
-            Logger.log("Blocked gambling chest opening because its return state was not set")
-        end
-    end)
-    enabled = orderHook and inputHook and itemHook and openHook and Dialog.register()
+    enabled = orderHook and inputHook and returnHook and openHook and Dialog.register()
     if not enabled then
         Logger.log("Gambling chest disabled: required hooks are unavailable")
     end

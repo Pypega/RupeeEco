@@ -36,6 +36,20 @@ export function mv_Debug({ emit }: { emit: (action: string, data?: Record<string
           onClick={() => emit("debugDamage", { amount: 12 })}
         />
       </Group>
+      <Group title="Heart container test">
+        <text style={{ color: C.danger, fontFamily: C.fontBody }}>
+          Use a backup save in an open area. Pickup marks this stage's heart as collected.
+        </text>
+        <text style={{ color: C.dim, fontFamily: C.fontBody }}>
+          It may not appear if this stage's heart was already collected.
+        </text>
+        <Button
+          label="Spawn heart container"
+          frameWidth={220}
+          color={C.warning}
+          onClick={() => emit("debugSpawnHeartContainer")}
+        />
+      </Group>
     </box>
   );
 }

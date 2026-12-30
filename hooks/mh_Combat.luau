@@ -12,6 +12,8 @@ local le_Random = require("logic.economy.le_Random")
 local mh_Combat = {}
 
 local HIT_TYPE_LINK_NORMAL_ATTACK = 1
+-- Disabled: hooking checkUpperGuardAnime segfaults on Linux CR 1.0.0.
+local PARRY_ENABLED = false
 local guardRaisedAt = nil
 local upperGuardAnimeActive = false
 local lastGuardSlipAt = -math.huge
@@ -207,15 +209,17 @@ end
 function mh_Combat.register(modInstance)
     registerAttackRewards()
 
-    mh_Safe.try("daAlink_c::checkUpperGuardAnime", "after", function(ctx)
-        local active = ctx.ret == true or ctx.ret == 1
-        if active and not upperGuardAnimeActive then
-            guardRaisedAt = os.clock()
-            guardState = "raised"
-            Logger.debug("Shield raise edge detected")
-        end
-        upperGuardAnimeActive = active
-    end)
+    if PARRY_ENABLED then
+        mh_Safe.try("daAlink_c::checkUpperGuardAnime", "after", function(ctx)
+            local active = ctx.ret == true or ctx.ret == 1
+            if active and not upperGuardAnimeActive then
+                guardRaisedAt = os.clock()
+                guardState = "raised"
+                Logger.debug("Shield raise edge detected")
+            end
+            upperGuardAnimeActive = active
+        end)
+    end
 
     mh_Safe.try("daAlink_c::procGuardSlipInit", "before", onShieldBlock)
     mh_Safe.try("daAlink_c::procGuardAttackInit", "before", function()

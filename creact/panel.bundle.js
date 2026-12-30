@@ -1427,6 +1427,14 @@
         color: C.danger,
         onClick: () => emit("debugDamage", { amount: 12 })
       }
+    )), /* @__PURE__ */ h(Group, { title: "Heart container test" }, /* @__PURE__ */ h("text", { style: { color: C.danger, fontFamily: C.fontBody } }, "Use a backup save in an open area. Pickup marks this stage's heart as collected."), /* @__PURE__ */ h("text", { style: { color: C.dim, fontFamily: C.fontBody } }, "It may not appear if this stage's heart was already collected."), /* @__PURE__ */ h(
+      Button,
+      {
+        label: "Spawn heart container",
+        frameWidth: 220,
+        color: C.warning,
+        onClick: () => emit("debugSpawnHeartContainer")
+      }
     )));
   }
 

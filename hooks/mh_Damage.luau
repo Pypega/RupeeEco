@@ -13,9 +13,16 @@ local function isFiniteNumber(value)
 end
 
 function mh_Damage.register(modInstance)
-    CourageHooks.onPlayerDamaged(modInstance, function(damage)
+    CourageHooks.onPlayerDamaged(modInstance, function(damage, ctx)
+        if isFiniteNumber(damage) and damage <= 0 then
+            if damage < 0 then
+                Logger.log("Positive-only diagnostic blocked negative damage: " .. tostring(damage))
+            end
+            ctx.ret = 0
+            return false
+        end
         Logger.debug("Link is taking damage!")
-        if not isFiniteNumber(damage) or damage <= 0 then
+        if not isFiniteNumber(damage) then
             return
         end
         local okRupees, currentRupees = pcall(Player.get_rupees)
